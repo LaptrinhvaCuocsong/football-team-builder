@@ -6,7 +6,7 @@ function normalizeData(value) { return { players: collection(value?.players), ma
 let data;
 try { data = normalizeData(JSON.parse(localStorage.getItem(KEY) || 'null') || seed); }
 catch { data = normalizeData(seed); }
-let remote = null, view = 'players';
+let remote = null, view = 'matches';
 const id = () => crypto.randomUUID();
 const esc = v => String(v ?? '').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 async function connectFirebase(){
@@ -22,7 +22,7 @@ function layout(content){app.innerHTML=`<div class="shell"><header class="top"><
 function playersView(){return `<section><div class="view-head"><div><h1>Đội hình</h1><p>Quản lý hồ sơ và chỉ số của các thành viên.</p></div><button class="primary" id="add-player">+ Thêm cầu thủ</button></div><div class="grid">${data.players.length?data.players.map(p=>`<article class="card player-card"><div class="player-title">${avatar(p)}<div><h3>${esc(p.name)}</h3><div class="meta">${esc(p.position||'Chưa xác định')} ${p.age?`· ${p.age} tuổi`:''}</div></div></div><div class="badges">${p.rating?`<span class="badge">Chỉ số ${p.rating}</span>`:''}</div><div class="actions"><button class="secondary" data-edit-player="${p.id}">Sửa</button><button class="danger" data-delete-player="${p.id}">Xóa</button></div></article>`).join(''):`<div class="empty">Chưa có cầu thủ. Hãy thêm thành viên đầu tiên.</div>`}</div></section>`}
 function teamHtml(team,players,label){return `<div class="team ${label==='Đội B'?'away':''}"><strong>${label} · ${team.length} người</strong>${team.length?team.map(x=>`<div class="team-member">${esc(players.find(p=>p.id===x)?.name||'Đã xóa')}</div>`).join(''):'<div class="team-member">Chưa chia đội</div>'}</div>`}
 function matchesView(){return `<section><div class="view-head"><div><h1>Lịch thi đấu</h1><p>Chọn người tham gia rồi chia ngẫu nhiên thành hai đội.</p></div><button class="primary" id="add-match">+ Tạo trận đấu</button></div><div class="grid">${data.matches.length?data.matches.map(m=>`<article class="card match-card"><div class="score">${esc(m.scoreA ?? 0)} — ${esc(m.scoreB ?? 0)}</div><h3>${esc(m.format)} · ${new Date(m.date).toLocaleString('vi-VN')}</h3><div class="meta">${esc(m.location||'Chưa đặt địa điểm')} · ${m.participants.length} tham gia</div>${m.map?`<a target="_blank" rel="noreferrer" href="${esc(m.map)}">Mở Google Maps ↗</a>`:''}<div class="team-board">${teamHtml(m.teamA||[],data.players,'Đội A')}${teamHtml(m.teamB||[],data.players,'Đội B')}</div><div class="actions"><button class="secondary" data-random="${m.id}">↻ Chia lại</button><button class="secondary" data-edit-match="${m.id}">Sửa</button><button class="danger" data-delete-match="${m.id}">Xóa</button></div></article>`).join(''):`<div class="empty">Chưa có trận đấu nào.</div>`}</div></section>`}
-function render(){data=normalizeData(data);if(!sessionStorage.getItem('fpoly-auth'))return login();layout(view==='players'?playersView():matchesView());bind()}
+function render(){data=normalizeData(data);if(!sessionStorage.getItem('fpoly-auth'))return login();layout(view==='players'?playersView():matchesView());const matchTab=document.querySelector('[data-view="matches"]');matchTab?.parentElement.prepend(matchTab);bind()}
 function login(){app.innerHTML=`<div class="login"><form class="login-card" id="login"><div class="brand"><span class="crest">⚽</span>FPOLY FC</div><h1>Chào mừng trở lại</h1><p class="hint">Đăng nhập để quản lý đội hình và lịch đấu.</p><label class="field">Tên đăng nhập<input name="username" autocomplete="username" required></label><label class="field">Mật khẩu<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">Đăng nhập</button><div class="error" id="login-error"></div></form></div>`;document.querySelector('#login').onsubmit=e=>{e.preventDefault();let f=new FormData(e.currentTarget);if(f.get('username')==='admin'&&f.get('password')==='fpolyfc1234'){sessionStorage.setItem('fpoly-auth','1');render()}else document.querySelector('#login-error').textContent='Tên đăng nhập hoặc mật khẩu chưa đúng.'}}
 function bind(){document.querySelector('#add-player')?.addEventListener('click',()=>playerDialog());document.querySelectorAll('[data-edit-player]').forEach(b=>b.onclick=()=>playerDialog(data.players.find(p=>p.id===b.dataset.editPlayer)));document.querySelectorAll('[data-delete-player]').forEach(b=>b.onclick=()=>{if(confirm('Xóa cầu thủ này?')){data.players=data.players.filter(p=>p.id!==b.dataset.deletePlayer);save()}});document.querySelector('#add-match')?.addEventListener('click',()=>matchDialog());document.querySelectorAll('[data-edit-match]').forEach(b=>b.onclick=()=>matchDialog(data.matches.find(m=>m.id===b.dataset.editMatch)));document.querySelectorAll('[data-delete-match]').forEach(b=>b.onclick=()=>{if(confirm('Xóa trận đấu này?')){data.matches=data.matches.filter(m=>m.id!==b.dataset.deleteMatch);save()}});document.querySelectorAll('[data-random]').forEach(b=>b.onclick=()=>randomize(data.matches.find(m=>m.id===b.dataset.random)))}
 function close(){document.querySelector('.modal')?.remove()}
@@ -96,6 +96,18 @@ playerDialog = function (player = {}) {
       close(); save();
     } catch (error) { form.querySelector('#player-error').textContent = error.message; button.disabled = false; }
   };
+};
+
+const originalMatchesView = matchesView;
+matchesView = function () {
+  const now = Date.now();
+  const next = data.matches
+    .filter(match => Number.isFinite(new Date(match.date).getTime()) && new Date(match.date).getTime() >= now)
+    .sort((a, b) => new Date(a.date) - new Date(b.date))[0];
+  const feature = next
+    ? `<section class="next-match"><div><span class="next-label">TRẬN ĐẤU TIẾP THEO</span><h2>${esc(next.format || 'Trận giao hữu')}</h2><p class="next-time">${new Date(next.date).toLocaleString('vi-VN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</p><p>${esc(next.location || 'Địa điểm sẽ cập nhật')}</p><div class="next-actions"><span>${next.participants.length} cầu thủ tham gia</span>${next.map ? `<a href="${esc(next.map)}" target="_blank" rel="noreferrer">Xem bản đồ ↗</a>` : ''}</div></div><div class="next-visual" aria-hidden="true">⚽</div></section>`
+    : `<section class="next-match"><div><span class="next-label">TRẬN ĐẤU TIẾP THEO</span><h2>Chưa có trận sắp diễn ra</h2><p>Tạo lịch đấu và chọn các cầu thủ tham gia.</p></div><div class="next-visual" aria-hidden="true">⚽</div></section>`;
+  return feature + originalMatchesView();
 };
 
 connectFirebase(); render();
