@@ -25,4 +25,70 @@ function close(){document.querySelector('.modal')?.remove()}
 function playerDialog(p={}){app.insertAdjacentHTML('beforeend',`<div class="modal"><form class="dialog" id="player-form"><h2>${p.id?'Sửa':'Thêm'} cầu thủ</h2><p class="note">Mọi trường ngoài tên đều không bắt buộc.</p><div class="form-grid"><label class="field wide">Tên cầu thủ<input name="name" required value="${esc(p.name||'')}"></label><label class="field">Tuổi<input name="age" type="number" min="1" max="99" value="${esc(p.age||'')}"></label><label class="field">Vị trí<input name="position" placeholder="Ví dụ: Tiền đạo" value="${esc(p.position||'')}"></label><label class="field">Chỉ số (0–100)<input name="rating" type="number" min="0" max="100" value="${esc(p.rating||'')}"></label><label class="field">URL avatar<input name="avatar" type="url" value="${esc(p.avatar||'')}"></label></div><div class="dialog-actions"><button type="button" class="secondary" id="cancel">Hủy</button><button class="primary">Lưu cầu thủ</button></div></form></div>`);document.querySelector('#cancel').onclick=close;document.querySelector('#player-form').onsubmit=e=>{e.preventDefault();let f=Object.fromEntries(new FormData(e.currentTarget));let x={...p,...f,id:p.id||id(),age:+f.age||'',rating:+f.rating||''};if(p.id)data.players=data.players.map(y=>y.id===p.id?x:y);else data.players.push(x);close();save()}}
 function matchDialog(m={}){let selected=m.participants||[];app.insertAdjacentHTML('beforeend',`<div class="modal"><form class="dialog" id="match-form"><h2>${m.id?'Sửa':'Tạo'} trận đấu</h2><div class="form-grid"><label class="field">Loại trận<select name="format">${['5vs5','6vs6','7vs7'].map(x=>`<option ${m.format===x?'selected':''}>${x}</option>`).join('')}</select></label><label class="field">Số thành viên mỗi đội<input name="perTeam" type="number" min="1" max="20" value="${m.perTeam||7}" required></label><label class="field wide">Thời gian diễn ra<input name="date" type="datetime-local" required value="${m.date||''}"></label><label class="field wide">Địa điểm<input name="location" value="${esc(m.location||'')}" placeholder="Tên sân / địa chỉ"></label><label class="field wide">Google Maps link<input name="map" type="url" value="${esc(m.map||'')}" placeholder="https://maps.google.com/..."></label><label class="field">Tỉ số đội A<input name="scoreA" type="number" min="0" value="${m.scoreA??0}"></label><label class="field">Tỉ số đội B<input name="scoreB" type="number" min="0" value="${m.scoreB??0}"></label><div class="field wide">Cầu thủ tham gia<div class="check-list">${data.players.map(p=>`<label class="check"><input type="checkbox" name="players" value="${p.id}" ${selected.includes(p.id)?'checked':''}> ${esc(p.name)} · ${esc(p.position||'Chưa rõ')}</label>`).join('')||'Chưa có cầu thủ để chọn.'}</div></div></div><div class="dialog-actions"><button type="button" class="secondary" id="cancel">Hủy</button><button class="primary">Lưu trận đấu</button></div></form></div>`);document.querySelector('#cancel').onclick=close;document.querySelector('#match-form').onsubmit=e=>{e.preventDefault();let f=new FormData(e.currentTarget),x={...m,...Object.fromEntries(f),id:m.id||id(),perTeam:+f.get('perTeam'),scoreA:+f.get('scoreA'),scoreB:+f.get('scoreB'),participants:f.getAll('players')};if(!m.id)randomize(x,false);if(m.id)data.matches=data.matches.map(y=>y.id===m.id?{...x,teamA:m.teamA||[],teamB:m.teamB||[]}:y);else data.matches.push(x);close();save()}}
 function randomize(m,persist=true){let order=[...m.participants].sort(()=>Math.random()-.5),n=m.perTeam||7;m.teamA=order.slice(0,n);m.teamB=order.slice(n,n*2);if(persist)save()}
-connectFirebase();render();
+const PLAYER_STATS = [
+  ['pace', 'Tốc độ'], ['shooting', 'Dứt điểm'], ['passing', 'Chuyền bóng'],
+  ['dribbling', 'Rê bóng'], ['defending', 'Phòng ngự'], ['physical', 'Thể lực']
+];
+const GOALKEEPER_STATS = [
+  ['diving', 'Bay người'], ['handling', 'Bắt bóng'], ['kicking', 'Phát bóng'],
+  ['reflexes', 'Phản xạ'], ['gkSpeed', 'Tốc độ thủ môn'], ['positioning', 'Chọn vị trí']
+];
+const isGoalkeeper = position => /thủ môn|goalkeeper|^gk$/i.test(position || '');
+const statValue = (player, key) => Math.max(0, Math.min(99, Number(player.stats?.[key] ?? player.rating ?? 50)));
+const statsFor = player => [...PLAYER_STATS, ...(isGoalkeeper(player.position) ? GOALKEEPER_STATS : [])];
+
+playersView = function () {
+  return `<section><div class="view-head"><div><h1>Đội hình</h1><p>Hồ sơ và chỉ số cầu thủ.</p></div><button class="primary" id="add-player">+ Thêm cầu thủ</button></div><div class="grid">${data.players.length ? data.players.map(player => `<article class="card player-card"><div class="player-title">${avatar(player)}<div><h3>${esc(player.name)}</h3><div class="meta">${esc(player.position || 'Chưa xác định')}${player.age ? ` · ${esc(player.age)} tuổi` : ''}</div></div></div><div class="stat-grid">${statsFor(player).map(([key, label]) => `<div class="stat-item"><span>${label}</span><strong>${statValue(player, key)}</strong><div class="stat-track"><i style="width:${statValue(player, key)}%"></i></div></div>`).join('')}</div><div class="actions"><button class="secondary" data-edit-player="${esc(player.id)}">Sửa</button><button class="danger" data-delete-player="${esc(player.id)}">Xóa</button></div></article>`).join('') : '<div class="empty">Chưa có cầu thủ. Hãy thêm thành viên đầu tiên.</div>'}</div></section>`;
+};
+
+function imageToAvatar(file) {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) return reject(new Error('Vui lòng chọn một file ảnh.'));
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Không đọc được file ảnh.'));
+    reader.onload = () => {
+      const image = new Image();
+      image.onerror = () => reject(new Error('File ảnh không hợp lệ.'));
+      image.onload = () => {
+        const ratio = Math.min(1, 400 / Math.max(image.width, image.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.width * ratio));
+        canvas.height = Math.max(1, Math.round(image.height * ratio));
+        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      image.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+playerDialog = function (player = {}) {
+  const slider = ([key, label]) => `<label class="slider-row"><span>${label}</span><output for="stat-${key}">${statValue(player, key)}</output><input id="stat-${key}" name="stat-${key}" type="range" min="0" max="99" value="${statValue(player, key)}"></label>`;
+  app.insertAdjacentHTML('beforeend', `<div class="modal"><form class="dialog" id="player-form"><h2>${player.id ? 'Sửa' : 'Thêm'} cầu thủ</h2><p class="note">Chỉ số từ 0 đến 99, theo nhóm chỉ số của EA SPORTS FC.</p><div class="form-grid"><label class="field wide">Tên cầu thủ<input name="name" required value="${esc(player.name || '')}"></label><label class="field">Tuổi<input name="age" type="number" min="1" max="99" value="${esc(player.age || '')}"></label><label class="field">Vị trí<input name="position" placeholder="Ví dụ: Tiền đạo, Thủ môn" value="${esc(player.position || '')}"></label><label class="field wide">Ảnh đại diện<input name="avatarFile" type="file" accept="image/*"><small>${player.avatar ? 'Chọn ảnh mới để thay ảnh hiện tại.' : 'Chọn ảnh từ thiết bị.'}</small></label><div class="field wide"><strong>Chỉ số cầu thủ</strong><div class="slider-grid">${PLAYER_STATS.map(slider).join('')}</div></div><div class="field wide" id="goalkeeper-stats"><strong>Chỉ số thủ môn</strong><div class="slider-grid">${GOALKEEPER_STATS.map(slider).join('')}</div></div></div><p class="error" id="player-error" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" id="cancel">Hủy</button><button class="primary">Lưu cầu thủ</button></div></form></div>`);
+  const form = document.querySelector('#player-form');
+  const keeperGroup = form.querySelector('#goalkeeper-stats');
+  const positionInput = form.elements.position;
+  const updateKeeper = () => { keeperGroup.hidden = !isGoalkeeper(positionInput.value); };
+  positionInput.addEventListener('input', updateKeeper); updateKeeper();
+  form.querySelectorAll('input[type="range"]').forEach(input => input.addEventListener('input', () => { input.previousElementSibling.value = input.value; }));
+  form.querySelector('#cancel').onclick = close;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const button = form.querySelector('button.primary'); button.disabled = true;
+    try {
+      const fields = new FormData(form);
+      const file = fields.get('avatarFile');
+      const avatarUrl = file?.size ? await imageToAvatar(file) : (player.avatar || '');
+      const stats = { ...(player.stats || {}) };
+      for (const [key] of PLAYER_STATS) stats[key] = Number(fields.get(`stat-${key}`));
+      if (isGoalkeeper(positionInput.value)) for (const [key] of GOALKEEPER_STATS) stats[key] = Number(fields.get(`stat-${key}`));
+      const updated = { ...player, id: player.id || id(), name: fields.get('name').trim(), age: Number(fields.get('age')) || '', position: positionInput.value.trim(), avatar: avatarUrl, stats };
+      if (player.id) data.players = data.players.map(item => item.id === player.id ? updated : item);
+      else data.players.push(updated);
+      close(); save();
+    } catch (error) { form.querySelector('#player-error').textContent = error.message; button.disabled = false; }
+  };
+};
+
+connectFirebase(); render();
