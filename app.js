@@ -7,7 +7,7 @@ const id = () => crypto.randomUUID();
 const esc = v => String(v ?? '').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 async function connectFirebase(){
   const c=window.FIREBASE_CONFIG; if(!c?.databaseURL) return;
-  try { const [{initializeApp},{getDatabase,ref,onValue,set}] = await Promise.all([import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),import('https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js')]);
+  try { const [{initializeApp},{getDatabase,ref,onValue,set}] = await Promise.all([import('https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js'),import('https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js')]);
     const db=getDatabase(initializeApp(c)); remote={ref,onValue,set,db};
     onValue(ref(db,'fpolyFc'),s=>{if(s.exists()){data=s.val();render()}else set(ref(db,'fpolyFc'),data)});
   } catch(e){ console.warn('Firebase unavailable',e); }
