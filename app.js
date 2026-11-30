@@ -1,7 +1,11 @@
 const app = document.querySelector('#app');
 const KEY = 'fpoly-fc-data-v1';
 const seed = { players: [{id:'p1',name:'Nguyễn Minh',age:23,position:'Tiền vệ',rating:82,avatar:''},{id:'p2',name:'Trần Hải',age:25,position:'Hậu vệ',rating:78,avatar:''}], matches: [] };
-let data = JSON.parse(localStorage.getItem(KEY) || 'null') || seed;
+function collection(value) { return (Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : []).filter(item => item && typeof item === 'object'); }
+function normalizeData(value) { return { players: collection(value?.players), matches: collection(value?.matches).map(match => ({...match, participants: Array.isArray(match.participants) ? match.participants.filter(Boolean) : [], teamA: Array.isArray(match.teamA) ? match.teamA.filter(Boolean) : [], teamB: Array.isArray(match.teamB) ? match.teamB.filter(Boolean) : []})) }; }
+let data;
+try { data = normalizeData(JSON.parse(localStorage.getItem(KEY) || 'null') || seed); }
+catch { data = normalizeData(seed); }
 let remote = null, view = 'players';
 const id = () => crypto.randomUUID();
 const esc = v => String(v ?? '').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
@@ -9,11 +13,11 @@ async function connectFirebase(){
   const c=window.FIREBASE_CONFIG; if(!c?.databaseURL) return;
   try { const [{initializeApp},{getDatabase,ref,onValue,set}] = await Promise.all([import('https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js'),import('https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js')]);
     const db=getDatabase(initializeApp(c)); remote={ref,onValue,set,db};
-    onValue(ref(db,'fpolyFc'),s=>{if(s.exists()){data=s.val();render()}else set(ref(db,'fpolyFc'),data)});
+    onValue(ref(db,'fpolyFc'),s=>{if(s.exists()){data=normalizeData(s.val());render()}else set(ref(db,'fpolyFc'),data)},error=>{console.warn('Firebase read failed',error);remote=null;render()});
   } catch(e){ console.warn('Firebase unavailable',e); }
 }
-function save(){localStorage.setItem(KEY,JSON.stringify(data)); if(remote) remote.set(remote.ref(remote.db,'fpolyFc'),data); render()}
-function avatar(p){return p.avatar?`<img class="avatar" src="${esc(p.avatar)}" alt="">`:`<div class="avatar">${esc(p.name.slice(0,1).toUpperCase())}</div>`}
+function save(){data=normalizeData(data);render();try{localStorage.setItem(KEY,JSON.stringify(data))}catch(error){console.warn('Local storage full',error)}if(remote)remote.set(remote.ref(remote.db,'fpolyFc'),data).catch(error=>{console.warn('Firebase write failed',error);remote=null;render()})}
+function avatar(p){return typeof p?.avatar==='string'&&p.avatar?`<img class="avatar" src="${esc(p.avatar)}" alt="">`:`<div class="avatar">${esc(String(p?.name||'?').slice(0,1).toUpperCase())}</div>`}
 function layout(content){app.innerHTML=`<div class="shell"><header class="top"><div class="brand"><span class="crest">⚽</span><div>FPOLY FC<small>Team Builder</small></div></div><div class="status">${remote?'Đang đồng bộ Firebase':'Chế độ local · Chưa cấu hình Firebase'}</div><button class="secondary" id="logout">Đăng xuất</button></header><nav class="tabs"><button class="${view==='players'?'active':''}" data-view="players">Cầu thủ (${data.players.length})</button><button class="${view==='matches'?'active':''}" data-view="matches">Trận đấu (${data.matches.length})</button></nav>${content}</div>`; document.querySelector('#logout').onclick=()=>{sessionStorage.removeItem('fpoly-auth');render()}; document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;render()})}
 function playersView(){return `<section><div class="view-head"><div><h1>Đội hình</h1><p>Quản lý hồ sơ và chỉ số của các thành viên.</p></div><button class="primary" id="add-player">+ Thêm cầu thủ</button></div><div class="grid">${data.players.length?data.players.map(p=>`<article class="card player-card"><div class="player-title">${avatar(p)}<div><h3>${esc(p.name)}</h3><div class="meta">${esc(p.position||'Chưa xác định')} ${p.age?`· ${p.age} tuổi`:''}</div></div></div><div class="badges">${p.rating?`<span class="badge">Chỉ số ${p.rating}</span>`:''}</div><div class="actions"><button class="secondary" data-edit-player="${p.id}">Sửa</button><button class="danger" data-delete-player="${p.id}">Xóa</button></div></article>`).join(''):`<div class="empty">Chưa có cầu thủ. Hãy thêm thành viên đầu tiên.</div>`}</div></section>`}
 function teamHtml(team,players,label){return `<div class="team ${label==='Đội B'?'away':''}"><strong>${label} · ${team.length} người</strong>${team.length?team.map(x=>`<div class="team-member">${esc(players.find(p=>p.id===x)?.name||'Đã xóa')}</div>`).join(''):'<div class="team-member">Chưa chia đội</div>'}</div>`}
@@ -33,9 +37,9 @@ const GOALKEEPER_STATS = [
   ['diving', 'Bay người'], ['handling', 'Bắt bóng'], ['kicking', 'Phát bóng'],
   ['reflexes', 'Phản xạ'], ['gkSpeed', 'Tốc độ thủ môn'], ['positioning', 'Chọn vị trí']
 ];
-const isGoalkeeper = position => /thủ môn|goalkeeper|^gk$/i.test(position || '');
-const statValue = (player, key) => Math.max(0, Math.min(99, Number(player.stats?.[key] ?? player.rating ?? 50)));
-const statsFor = player => [...PLAYER_STATS, ...(isGoalkeeper(player.position) ? GOALKEEPER_STATS : [])];
+const isGoalkeeper = position => /thủ môn|goalkeeper|^gk$/i.test(String(position || ''));
+const statValue = (player, key) => {const raw=player?.stats?.[key] ?? player?.rating;const value=Number(raw);return raw!==null&&raw!==undefined&&raw!==''&&Number.isFinite(value)?Math.max(0,Math.min(99,value)):50};
+const statsFor = player => [...PLAYER_STATS, ...(isGoalkeeper(player?.position) ? GOALKEEPER_STATS : [])];
 
 playersView = function () {
   return `<section><div class="view-head"><div><h1>Đội hình</h1><p>Hồ sơ và chỉ số cầu thủ.</p></div><button class="primary" id="add-player">+ Thêm cầu thủ</button></div><div class="grid">${data.players.length ? data.players.map(player => `<article class="card player-card"><div class="player-title">${avatar(player)}<div><h3>${esc(player.name)}</h3><div class="meta">${esc(player.position || 'Chưa xác định')}${player.age ? ` · ${esc(player.age)} tuổi` : ''}</div></div></div><div class="stat-grid">${statsFor(player).map(([key, label]) => `<div class="stat-item"><span>${label}</span><strong>${statValue(player, key)}</strong><div class="stat-track"><i style="width:${statValue(player, key)}%"></i></div></div>`).join('')}</div><div class="actions"><button class="secondary" data-edit-player="${esc(player.id)}">Sửa</button><button class="danger" data-delete-player="${esc(player.id)}">Xóa</button></div></article>`).join('') : '<div class="empty">Chưa có cầu thủ. Hãy thêm thành viên đầu tiên.</div>'}</div></section>`;
@@ -64,6 +68,7 @@ function imageToAvatar(file) {
 }
 
 playerDialog = function (player = {}) {
+  player = player || {};
   const slider = ([key, label]) => `<label class="slider-row"><span>${label}</span><output for="stat-${key}">${statValue(player, key)}</output><input id="stat-${key}" name="stat-${key}" type="range" min="0" max="99" value="${statValue(player, key)}"></label>`;
   app.insertAdjacentHTML('beforeend', `<div class="modal"><form class="dialog" id="player-form"><h2>${player.id ? 'Sửa' : 'Thêm'} cầu thủ</h2><p class="note">Chỉ số từ 0 đến 99, theo nhóm chỉ số của EA SPORTS FC.</p><div class="form-grid"><label class="field wide">Tên cầu thủ<input name="name" required value="${esc(player.name || '')}"></label><label class="field">Tuổi<input name="age" type="number" min="1" max="99" value="${esc(player.age || '')}"></label><label class="field">Vị trí<input name="position" placeholder="Ví dụ: Tiền đạo, Thủ môn" value="${esc(player.position || '')}"></label><label class="field wide">Ảnh đại diện<input name="avatarFile" type="file" accept="image/*"><small>${player.avatar ? 'Chọn ảnh mới để thay ảnh hiện tại.' : 'Chọn ảnh từ thiết bị.'}</small></label><div class="field wide"><strong>Chỉ số cầu thủ</strong><div class="slider-grid">${PLAYER_STATS.map(slider).join('')}</div></div><div class="field wide" id="goalkeeper-stats"><strong>Chỉ số thủ môn</strong><div class="slider-grid">${GOALKEEPER_STATS.map(slider).join('')}</div></div></div><p class="error" id="player-error" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" id="cancel">Hủy</button><button class="primary">Lưu cầu thủ</button></div></form></div>`);
   const form = document.querySelector('#player-form');
@@ -83,7 +88,9 @@ playerDialog = function (player = {}) {
       const stats = { ...(player.stats || {}) };
       for (const [key] of PLAYER_STATS) stats[key] = Number(fields.get(`stat-${key}`));
       if (isGoalkeeper(positionInput.value)) for (const [key] of GOALKEEPER_STATS) stats[key] = Number(fields.get(`stat-${key}`));
-      const updated = { ...player, id: player.id || id(), name: fields.get('name').trim(), age: Number(fields.get('age')) || '', position: positionInput.value.trim(), avatar: avatarUrl, stats };
+      const name = String(fields.get('name') || '').trim();
+      if (!name) throw new Error('Vui lòng nhập tên cầu thủ.');
+      const updated = { ...player, id: player.id || id(), name, age: Number(fields.get('age')) || '', position: positionInput.value.trim(), avatar: avatarUrl, stats };
       if (player.id) data.players = data.players.map(item => item.id === player.id ? updated : item);
       else data.players.push(updated);
       close(); save();
